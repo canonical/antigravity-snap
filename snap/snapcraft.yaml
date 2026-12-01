@@ -36,13 +36,16 @@ parts:
     plugin: dump
     source: .
     override-pull: |
+      set -euo pipefail
       case "$CRAFT_ARCH_BUILD_FOR" in
         amd64)
           URL=https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/linux-x64/Antigravity.tar.gz
+          SHA256=6fe418f08e760c0b7f2975df9daef6eb6cbc47c65161251349e0ce255c608fb6
           DIR=Antigravity-x64
           ;;
         arm64)
           URL=https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/linux-arm/Antigravity.tar.gz
+          SHA256=2c322f0a77dbd0591cdaaa28b1be4ca49e56b137bb3410f43e9c510e5600d83f
           DIR=Antigravity-arm64
           ;;
         *)
@@ -50,11 +53,15 @@ parts:
           exit 1
           ;;
       esac
-      curl -L "$URL" | tar -xz
+      curl -fsSL --proto '=https' --tlsv1.2 "$URL" -o Antigravity.tar.gz
+      echo "${SHA256}  Antigravity.tar.gz" | sha256sum -c -
+      tar -xzf Antigravity.tar.gz
+      rm -f Antigravity.tar.gz
       mkdir -p opt
       mv "$DIR" opt/antigravity
 
     override-build: |
+      set -euo pipefail
       craftctl default
 
       install -Dm644 "$CRAFT_PROJECT_DIR/snap/icon.png" "$CRAFT_PART_INSTALL/share/icons/hicolor/256x256/apps/antigravity.png"
@@ -63,11 +70,11 @@ parts:
       # Arm an AppArmor onexec transition in the main process so everything it
       # spawns runs unconfined, while the desktop app keeps the snap label that
       # the dock uses to group its windows. See snap/local/apparmor-onexec.js.
-      npm install --no-save @electron/asar
-      npx @electron/asar extract "$CRAFT_PART_INSTALL/opt/antigravity/resources/app.asar" asar-extracted
+      npm install --no-save @electron/asar@4.3.4
+      npx --no-install asar extract "$CRAFT_PART_INSTALL/opt/antigravity/resources/app.asar" asar-extracted
       cat "$CRAFT_PROJECT_DIR/snap/local/apparmor-onexec.js" asar-extracted/dist/main.js > asar-extracted/dist/main.js.tmp
       mv asar-extracted/dist/main.js.tmp asar-extracted/dist/main.js
-      npx @electron/asar pack asar-extracted "$CRAFT_PART_INSTALL/opt/antigravity/resources/app.asar"
+      npx --no-install asar pack asar-extracted "$CRAFT_PART_INSTALL/opt/antigravity/resources/app.asar"
       rm -rf asar-extracted node_modules package-lock.json
     build-packages:
       - curl

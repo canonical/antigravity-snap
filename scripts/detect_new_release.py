@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
-import json
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import re
 import sys
 import urllib.error
@@ -8,10 +9,14 @@ import urllib.request
 from pathlib import Path
 
 SNAPCRAFT_FILE = Path("snap/snapcraft.yaml")
-RELEASES_URL = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
+DOWNLOAD_URL = "https://antigravity.google/download"
 URL_TEMPLATE = (
     "https://storage.googleapis.com/antigravity-public/antigravity-hub/"
     "{version}-{build}/{arch}/Antigravity.tar.gz"
+)
+TARBALL_URL_PATTERN = re.compile(
+    r"https://storage\.googleapis\.com/antigravity-public/antigravity-hub/"
+    r"(\d+\.\d+\.\d+)-(\d+)/(linux-x64|linux-arm)/Antigravity\.tar\.gz"
 )
 
 
@@ -20,43 +25,53 @@ def fail(message: str) -> "None":
     raise SystemExit(1)
 
 
-def fetch_releases() -> list[dict]:
-    request = urllib.request.Request(RELEASES_URL, headers={"Accept": "application/json"})
+def fetch_latest_release() -> tuple[str, str]:
+    request = urllib.request.Request(
+        DOWNLOAD_URL,
+        headers={"User-Agent": "antigravity-snap-release-monitor/1.0"},
+    )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            payload = response.read().decode("utf-8")
+            html = response.read().decode("utf-8")
     except (urllib.error.URLError, TimeoutError) as exc:
-        fail(f"Failed to fetch release metadata: {exc}")
+        fail(f"Failed to fetch {DOWNLOAD_URL}: {exc}")
 
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        fail(f"Invalid release metadata response: {exc}")
+    by_release: dict[tuple[str, str], set[str]] = {}
+    for match in TARBALL_URL_PATTERN.finditer(html):
+        version, build, arch = match.groups()
+        by_release.setdefault((version, build), set()).add(arch)
 
-    if not isinstance(data, list):
-        fail("Invalid release metadata response: expected a list")
-    return data
-
-
-def extract_latest_release(releases: list[dict]) -> tuple[str, str]:
     best: tuple[tuple[int, int, int, int], str, str] | None = None
-    for release in releases:
-        version = str(release.get("version", "")).strip()
-        version_match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
-        if version_match is None:
+    for (version, build), arches in by_release.items():
+        if {"linux-x64", "linux-arm"} != arches:
             continue
-
-        execution_id = str(release.get("execution_id", "")).strip().rstrip("/")
-        if re.fullmatch(r"\d+", execution_id) is None:
-            continue
-
-        key = tuple(map(int, version_match.groups())) + (int(execution_id),)
+        key = tuple(map(int, version.split("."))) + (int(build),)
         if best is None or key > best[0]:
-            best = (key, version, execution_id)
+            best = (key, version, build)
 
     if best is None:
-        fail("Could not derive latest Antigravity Linux version/build")
+        fail("Could not find Antigravity Linux release URLs on download page")
     return best[1], best[2]
+
+
+def compute_sha256(url: str) -> str:
+    digest = hashlib.sha256()
+    total_bytes = 0
+    try:
+        with urllib.request.urlopen(url, timeout=180) as response:
+            expected_length = response.headers.get("Content-Length")
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                digest.update(chunk)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        fail(f"Failed to download {url}: {exc}")
+
+    if expected_length is not None and total_bytes != int(expected_length):
+        fail(f"Incomplete download for {url}: got {total_bytes} of {expected_length} bytes")
+    return digest.hexdigest()
 
 
 def main() -> int:
@@ -72,7 +87,7 @@ def main() -> int:
         fail(f"Could not read version from {SNAPCRAFT_FILE}")
     expected_version = expected_match.group(1)
 
-    detected_version, detected_build = extract_latest_release(fetch_releases())
+    detected_version, detected_build = fetch_latest_release()
     detected_linux_x64 = URL_TEMPLATE.format(
         version=detected_version,
         build=detected_build,
@@ -86,6 +101,12 @@ def main() -> int:
 
     changed = False
     if detected_version != expected_version:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            fut_x64 = executor.submit(compute_sha256, detected_linux_x64)
+            fut_arm = executor.submit(compute_sha256, detected_linux_arm)
+            x64_sha256 = fut_x64.result()
+            arm_sha256 = fut_arm.result()
+
         updated_text, c1 = re.subn(
             r"(?m)^version:\s*['\"][^'\"]+['\"]\s*$",
             f"version: '{detected_version}'",
@@ -93,14 +114,14 @@ def main() -> int:
             count=1,
         )
         updated_text, c2 = re.subn(
-            r"(?m)^\s*URL=https://.*/linux-x64/Antigravity\.tar\.gz$",
-            f"          URL={detected_linux_x64}",
+            r"(?m)^(\s*)URL=https://.*/linux-x64/Antigravity\.tar\.gz\n\1SHA256=[0-9a-f]{64}$",
+            rf"\1URL={detected_linux_x64}\n\1SHA256={x64_sha256}",
             updated_text,
             count=1,
         )
         updated_text, c3 = re.subn(
-            r"(?m)^\s*URL=https://.*/linux-arm/Antigravity\.tar\.gz$",
-            f"          URL={detected_linux_arm}",
+            r"(?m)^(\s*)URL=https://.*/linux-arm/Antigravity\.tar\.gz\n\1SHA256=[0-9a-f]{64}$",
+            rf"\1URL={detected_linux_arm}\n\1SHA256={arm_sha256}",
             updated_text,
             count=1,
         )
@@ -110,11 +131,8 @@ def main() -> int:
             SNAPCRAFT_FILE.write_text(updated_text)
             changed = True
 
-    print(f"expected_version={expected_version}")
     print(f"detected_version={detected_version}")
     print(f"detected_build={detected_build}")
-    print(f"detected_linux_x64={detected_linux_x64}")
-    print(f"detected_linux_arm={detected_linux_arm}")
     print(f"changed={'true' if changed else 'false'}")
     return 0
 

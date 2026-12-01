@@ -8,21 +8,21 @@ Unified workflow for building, testing, and publishing the snap package to the `
 
 ### Architecture Overview
 
-- **Pull Requests**: Runs matrix build and smoke tests across `amd64` and `arm64` (skipped for automated release PRs on `automation/update-antigravity-*` branches). No store publishing.
-- **Pushes / Manual Dispatch on `main`**: Runs matrix build and smoke tests across both architectures, then awaits human approval on the `latest/stable` environment in `publish` to release verified artifacts to `latest/stable` and create the GitHub Release.
+- **Pull Requests**: Runs matrix build and smoke tests across `amd64` and `arm64`. No store publishing.
+- **Pushes / Manual Dispatch on `main`**: Runs matrix build and smoke tests across both architectures, then publishes verified artifacts to `latest/stable` via the `latest/stable` environment in `publish` and creates the GitHub Release.
 
 ### Runners
 
 - `amd64` builds run on `ubuntu-26.04`
 - `arm64` builds run on `ubuntu-26.04-arm`
-- Publishing and detection jobs run on `ubuntu-24.04` (or `ubuntu-26.04`)
+- Publishing and detection jobs run on `ubuntu-26.04` (or `ubuntu-24.04`)
 
 ### Trigger Rules
 
 | Trigger | Job Executed | Target Channel | Description |
 |---|---|---|---|
-| `pull_request` | `build` | N/A | PR validation and smoke testing across `amd64` and `arm64` (skipped for `automation/update-antigravity-*` release PRs). No store publishing. |
-| `push` to `main` / `workflow_dispatch` on `main` | `build` &rarr; `publish` &rarr; `release` | `latest/stable` | Matrix build & smoke test across architectures, awaits human approval on the `latest/stable` environment, publishes to `latest/stable` via `snapcore/action-publish`, and creates GitHub tag and release. |
+| `pull_request` | `build` | N/A | PR validation and smoke testing across `amd64` and `arm64`. No store publishing. |
+| `push` to `main` / `workflow_dispatch` on `main` | `build` &rarr; `publish` &rarr; `release` | `latest/stable` | Matrix build & smoke test across architectures, publishes to `latest/stable` via `snapcore/action-publish`, and creates GitHub tag and release. |
 | `workflow_dispatch` (non-`main`) | `build` | N/A | Manual trigger to build and test the selected ref. |
 
 ### Build Job
@@ -34,6 +34,7 @@ For each architecture (`amd64`, `arm64`), the workflow:
 3. Installs the produced classic-confinement snap with `--dangerous --classic`.
 4. Runs a smoke test:
    - Verifies the packaged binary exists: `$SNAP/opt/antigravity/antigravity`.
+   - Verifies the AppArmor onexec transition patch is present in `$SNAP/opt/antigravity/resources/app.asar`.
 5. Removes the test installation (cleanup always runs).
 6. Uploads the built `.snap` as a workflow artifact when on `main`.
 
@@ -42,7 +43,7 @@ For each architecture (`amd64`, `arm64`), the workflow:
 When a commit lands on `main`:
 
 1. Waits until **both** `amd64` and `arm64` builds and smoke tests pass.
-2. Pauses for human approval on the `latest/stable` GitHub environment.
+2. Runs within the `latest/stable` GitHub environment.
 3. Downloads the artifacts produced by the `build` job.
 4. Publishes both architectures to `latest/stable` using `snapcore/action-publish`.
 
@@ -94,12 +95,12 @@ Runs on `pull_request_target` events for:
 ### Behavior
 
 1. Checks the pull request author against the Canonical CLA records.
-2. Exempts bot accounts defined in `bot-accounts` (`dependabot[bot]`, `github-actions[bot]`).
+2. Exempts bot accounts defined in `bot-accounts` (`dependabot[bot]`).
 3. Reports compliance status back to GitHub.
 
 ## detect-new-release.yml
 
-Daily monitor for **Antigravity Linux** releases with automated PR updates.
+Daily monitor for **Antigravity Linux** releases that commits version updates to `main`, automatically triggering `snap.yml` to build, publish to `latest/stable`, and create the GitHub Release.
 
 ### Schedule
 
@@ -108,16 +109,11 @@ Daily monitor for **Antigravity Linux** releases with automated PR updates.
 
 ### Behavior
 
-1. Checks out the repository at branch `main`.
-2. Reads `version` from `snap/snapcraft.yaml`.
-3. Fetches release metadata from `https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases`.
-4. Selects the latest release by semantic version and build number, then constructs Linux tarball URLs (`/<major>.<minor>.<patch>-build/linux-x64|linux-arm/Antigravity.tar.gz`).
-5. Runs `scripts/detect_new_release.py` to detect the latest release and update `snap/snapcraft.yaml` (`version`, linux-x64 URL, linux-arm URL) when needed.
-6. Pushes an automation branch and creates or updates a PR to `main`.
+1. Checks out the repository at branch `main` using `secrets.DEPLOY_KEY`.
+2. Runs `scripts/detect_new_release.py` to fetch `https://antigravity.google/download`, extract the latest Linux `x64` and `arm` tarball URLs, and compute their SHA-256 digests when a new release is detected.
+3. Commits the updated `snap/snapcraft.yaml` (`version`, `linux-x64` URL & `SHA256`, `linux-arm` URL & `SHA256`) and pushes directly to `main`, which triggers `snap.yml`.
 
 ### GitHub Secrets and Permissions
 
-- No repository secrets are required.
-- The workflow needs:
-  - `contents: write` (to push update branches)
-  - `pull-requests: write` (to create/update PRs)
+- `DEPLOY_KEY` (`latest/stable` environment secret): Repository SSH Deploy Key with write access (added to the `main` Ruleset Bypass list so `main` stays protected for human PRs).
+- Workflow permissions: `contents: read` (write access to `main` is provided over SSH via `DEPLOY_KEY`).
