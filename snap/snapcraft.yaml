@@ -1,6 +1,6 @@
 name: antigravity
 base: core26
-version: '2.41.1'
+version: '2.41.2'
 title: Antigravity
 summary: Antigravity
 icon: snap/gui/icon.png
@@ -39,13 +39,13 @@ parts:
       set -euo pipefail
       case "$CRAFT_ARCH_BUILD_FOR" in
         amd64)
-          URL=https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.1-6030960702128128/linux-x64/Antigravity.tar.gz
-          SHA256=d9ba40ffc6733c6ce19ce52e3dcb92c354505a8c20f1da7538b10d6591ca2839
+          URL=https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.2-6477684595884032/linux-x64/Antigravity.tar.gz
+          SHA256=bc92064975789aae9fed305cc466351fc94b77a037eab8d7fd87d1111d75dd8e
           DIR=Antigravity-x64
           ;;
         arm64)
-          URL=https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.1-6030960702128128/linux-arm/Antigravity.tar.gz
-          SHA256=fe7dda5e256ab323c4b57aefc0e6a2de462eff37676d5ef804228afb8289ce03
+          URL=https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.2-6477684595884032/linux-arm/Antigravity.tar.gz
+          SHA256=6451ebb426dfc2abd3c6a840c1791e8af35eff35463c9322f2cf36e381ea0d31
           DIR=Antigravity-arm64
           ;;
         *)
