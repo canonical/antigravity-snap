@@ -28,7 +28,7 @@ platforms:
 
 apps:
   antigravity:
-    command: opt/antigravity/antigravity
+    command: opt/antigravity/antigravity-app
     desktop: share/applications/antigravity.desktop
 
 parts:
